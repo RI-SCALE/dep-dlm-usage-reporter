@@ -67,6 +67,8 @@ jobs:
         with:
           context: .
           load: true
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}
           tags: usage-reporter:dev
           cache-from: type=gha
           cache-to: type=gha,mode=max
