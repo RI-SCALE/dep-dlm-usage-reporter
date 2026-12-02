@@ -123,7 +123,7 @@ class AccountingSink(Protocol):
 | Concern | Behaviour |
 | --- | --- |
 | Timeouts | Connect and read timeouts on every call (config) |
-| Transient errors | `RetryTransport` (`tenacity`) wraps every HTTP client, Rucio, ARGO and both token endpoints. Not sent (connect error or timeout), 429 and 503: retried for every method. Maybe sent (read or write timeout, dropped connection), 502 and 504: retried for idempotent methods only. Exponential backoff with jitter; `Retry-After` (seconds or HTTP date) wins, capped. After the last attempt the last response or exception goes to the adapter, whose handling below applies. |
+| Transient errors | `RetryTransport` (`tenacity`) wraps every HTTP client, Rucio, ARGO and both token endpoints. Not sent (connect error or timeout), 429 and 503: retried for every method. Maybe sent (read or write timeout, dropped connection), 502 and 504: retried for idempotent methods only, and for the token endpoints (`repeatable`: a client-credentials POST only asks for a token). Exponential backoff with jitter; `Retry-After` (seconds or HTTP date) wins, capped. After the last attempt the last response or exception goes to the adapter, whose handling below applies. |
 | Per-run budget | After N records in a row are rejected, `report_usage` aborts (exit `4`); a success resets the count. This is the circuit breaker, scoped to the run. |
 | ARGO POST timeout | Never retry blindly: look the record up again, POST only if it is missing |
 | 401 mid-run | Fetch a new token once, retry once |
@@ -188,7 +188,7 @@ LS AAI), belong in dep-dlm-testbed.
 | `docker/` | Compose stack, realm, Rucio OIDC config, ARGO stubs, Rucio seed |
 | `Dockerfile`, `.dockerignore` | Slim, non-root image running `usage-reporter` |
 | `Makefile`, `pyproject.toml`, `uv.lock` | uv sync, lint, typecheck, audit, test, up/down, run, image |
-| `.github/workflows/ci.yml` | Lint, typecheck, dependency audit, unit and integration tests, image build; reusable via `workflow_call` |
+| `.github/workflows/ci.yml` | Lint, typecheck, dependency audit, unit, integration and failure-mode tests, combined coverage (summary and gate), image build and scan, chart lint; reusable via `workflow_call` |
 | `.github/workflows/release.yml` | On `v*` tags: CI, image scan, multi-arch image to GHCR, GitHub Release with wheel and sdist |
 
 ## Fallback / safety behavior
@@ -222,10 +222,10 @@ Test-first. Each case is written before the code that passes it.
   ARGO stub), asserting the exact requests the stub received.
 - **Failure modes** (`tests/integration/test_failure_modes.py`, marker
   `failure_modes`, own `make test-failure-modes` and CI job): the CLI through
-  toxiproxy. Rucio slow beyond the timeout, then back: retried, exit `0`.
-  Rucio down: exit `4` after the retries. ARGO resets the POST's response: one
-  metric only (lookup, no blind resend). ARGO answers 503 then 201: one
-  metric. Keycloak down: exit `4`.
+  toxiproxy. Latency below the timeout: tolerated. Rucio, Keycloak or ARGO
+  unreachable: exit `4` after the retries. Latency beyond the timeout: exit
+  `4` (`ReadTimeout`). What a TCP proxy can't target (a lost POST response,
+  503 then 201) is unit-tested with `httpx.MockTransport`.
 - **CI:** ruff (incl. `S`), mypy (strict), import-linter, pip-audit, unit and
   integration tests, image build and scan on every pull request.
 
@@ -235,30 +235,37 @@ Development doesn't wait for ARGO. Milestone: the pipeline validated with mock
 data for `RI-SCALE_ENES` against ARGO devel by 10 December 2026 (TCB
 Technical Workshop).
 
-1. Skeleton: `pyproject.toml` and `uv.lock` (uv), Makefile, CI, import-linter
-   contracts. *Done.*
-2. Core, test-first: `window`, `aggregate`, mapping rules. *Done.*
-3. Compose stack with seeded (mock) Rucio history, and the Rucio adapter. *Done.*
-4. Token adapter (generic client credentials, cached until expiry, refreshed
-   on 401) and ARGO adapter against the stub; `main` wiring and dry-run.
-   Rucio stays on userpass for now. *Done.*
-5. **10 December:** full run on mock data for `RI-SCALE_ENES` against ARGO
-   devel, with GRNET's ENES credentials.
-6. Rucio on OIDC tokens, in line with DEP DLM's token-only objective (as in
-   dep-dlm-testbed and dep-dlm-deployment): the step 4 token adapter
-   authenticates the reporter's client; the local Rucio trusts the compose
-   Keycloak, and the client is mapped to the `reporter` account by
-   `SUB`/`ISS`. Userpass is removed. *Done.*
-7. Resilience: `RetryTransport` (retries, backoff, `Retry-After`) and the
-   per-run failure budget, unit-tested. *Done.* Next: toxiproxy failure-mode
-   tests; dry-run against the real DEP Rucio (read-only), checking totals
-   against a manual query, and measure how late Rucio archives transfers
-   after midnight.
-8. Testbed CronJob (dep-dlm-testbed) against ARGO devel; rehearse a backfill.
-9. Production CronJob (dep-dlm-deployment): a few days in dry-run, then live,
-   then backfill from the agreed start date.
+- [x] **1.** Skeleton: `pyproject.toml` and `uv.lock` (uv), Makefile, CI,
+  import-linter contracts.
+- [x] **2.** Core, test-first: `window`, `aggregate`, mapping rules.
+- [x] **3.** Compose stack with seeded (mock) Rucio history, and the Rucio
+  adapter.
+- [x] **4.** Token adapter (generic client credentials, cached until expiry,
+  refreshed on 401) and ARGO adapter against the stub; `main` wiring and
+  dry-run.
+- [ ] **5.** **10 December:** full run on mock data for `RI-SCALE_ENES`
+  against ARGO devel, from a manually triggered CI job. Blocked on a
+  client-credentials client that ARGO devel trusts: it accepts EOSC Core
+  proxy tokens and rejects the Check-in dev service account (401).
+- [x] **6.** Rucio on OIDC tokens, in line with DEP DLM's token-only objective
+  (as in dep-dlm-testbed and dep-dlm-deployment): the step 4 token adapter
+  authenticates the reporter's client; the local Rucio trusts the compose
+  Keycloak, and the client is mapped to the `reporter` account by
+  `SUB`/`ISS`. Userpass is removed.
+- **7.** Resilience:
+  - [x] `RetryTransport` (retries, backoff, `Retry-After`; token endpoints
+    repeatable) and the per-run failure budget, unit-tested.
+  - [x] Toxiproxy failure-mode tests.
+  - [ ] Dry-run against the RI-SCALE Rucio instance at CERN (read-only): check
+    totals against a manual query, and how late Rucio archives transfers
+    after midnight.
+- [ ] **8.** Testbed CronJob (dep-dlm-testbed) against ARGO devel; rehearse a
+  backfill.
+- [ ] **9.** Production CronJob (dep-dlm-deployment): a few days in dry-run,
+  then live, then backfill from the agreed start date.
 
-In parallel, outside this repository: ENES client credentials (GRNET), the
+In parallel, outside this repository: a client-credentials client trusted by
+ARGO devel and ENES's project and installation IDs (GRNET), the
 `group_id` and data-ownership escalation, the Rucio account attribute
 convention, and the time-filter question to Rucio developers.
 
@@ -266,7 +273,7 @@ convention, and the time-filter question to Rucio developers.
 
 - **Late-archived transfers:** GRNET accepts the rare miss (23/11). Add the
   previous day's difference (Rucio minus ARGO) to the new day's value only if
-  step 7 shows it matters; never patch.
+  step 7's measurement shows it matters; never patch.
 - **`group_id` and data ownership:** GRNET considers `group_id` not readily
   applicable until fair sharing and data ownership (per DEP or per use case)
   are clarified. If use cases drop out, records carry the project only and the
