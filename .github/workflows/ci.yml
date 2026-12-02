@@ -21,6 +21,8 @@ jobs:
       - run: make check
       - run: make audit
       - run: make test-unit
+      - name: Coverage (summary and gate)
+        run: make -s coverage-report >> "$GITHUB_STEP_SUMMARY"
 
   integration:
     runs-on: ubuntu-latest

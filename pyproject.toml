@@ -67,8 +67,10 @@ source = ["usage_reporter"]
 branch = true
 
 [tool.coverage.report]
+fail_under = 85            # set just below the current value, then raise it over time
 show_missing = true
 skip_covered = true
+exclude_also = ["if __name__ == .__main__.:"]
 
 # Architecture contracts (Design-001, "Layout").
 [tool.importlinter]

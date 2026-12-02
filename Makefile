@@ -46,8 +46,12 @@ audit: ## Known vulnerabilities in the locked runtime dependencies (pip-audit)
 	@rm -f .audit-requirements.txt
 
 .PHONY: test-unit
-test-unit: ## Unit tests only (no Docker)
-	$(UV) run pytest tests/unit
+test-unit: ## Unit tests only (no Docker), with coverage data
+	$(UV) run pytest tests/unit --cov --cov-report=
+
+.PHONY: coverage-report
+coverage-report: ## Coverage table in Markdown; fails below fail_under (pyproject.toml)
+	$(UV) run coverage report --format=markdown
 
 .PHONY: test-integration
 test-integration: ## Integration tests; set REPORTER_TEST_{RUCIO,KEYCLOAK,ARGO}_URL to reuse a running stack
