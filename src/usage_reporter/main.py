@@ -31,10 +31,12 @@ from usage_reporter.settings import ConfigError, Settings
 log = logging.getLogger("usage_reporter")
 
 
-def _retrying(settings: Settings) -> RetryTransport:
-    """One retry policy for every HTTP client: Rucio, ARGO and the token endpoints."""
+def _retrying(settings: Settings, *, repeatable: bool = False) -> RetryTransport:
+    """One retry policy for every HTTP client; token endpoints are repeatable."""
     return RetryTransport(
-        attempts=settings.retry_attempts, max_wait=settings.retry_max_wait_seconds
+        attempts=settings.retry_attempts,
+        max_wait=settings.retry_max_wait_seconds,
+        repeatable=repeatable,
     )
 
 
@@ -49,7 +51,7 @@ def _argo_sink(settings: Settings) -> ArgoSink:
                     settings.client_secret(project_id),
                     scope=settings.argo_scope,
                     timeout_seconds=settings.timeout_seconds,
-                    transport=_retrying(settings),
+                    transport=_retrying(settings, repeatable=True),
                 )
             ),
         )
@@ -86,7 +88,7 @@ def main() -> int:
         scope=settings.rucio_scope,
         resource=settings.rucio_resource,
         timeout_seconds=settings.timeout_seconds,
-        transport=_retrying(settings),
+        transport=_retrying(settings, repeatable=True),
     )
     rucio = RucioClient(
         settings.rucio_host,

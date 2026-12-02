@@ -73,8 +73,11 @@ class RetryTransport(httpx.BaseTransport):
         attempts: int = 4,
         initial_wait: float = 0.5,
         max_wait: float = 30.0,
+        repeatable: bool = False,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        """`repeatable`: every request may be sent again, POST included (token endpoints:
+        asking for a token has no side effect)."""
         if attempts < 1:
             raise ValueError("attempts must be at least 1")
         self._inner = inner or httpx.HTTPTransport()
@@ -82,9 +85,10 @@ class RetryTransport(httpx.BaseTransport):
         self._max_wait = max_wait
         self._backoff = wait_exponential_jitter(multiplier=initial_wait, max=max_wait)
         self._sleep = sleep
+        self._repeatable = repeatable
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        idempotent = request.method in IDEMPOTENT_METHODS
+        idempotent = self._repeatable or request.method in IDEMPOTENT_METHODS
         retrying = Retrying(
             stop=stop_after_attempt(self._attempts),
             retry=(

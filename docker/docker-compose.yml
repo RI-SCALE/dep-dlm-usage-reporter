@@ -101,3 +101,14 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 20
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes: ["./toxiproxy.json:/config/toxiproxy.json:ro"]
+    ports: ["8474:8474", "18080:18080", "18081:18081", "18082:18082"]
+    depends_on: [rucio-server, keycloak, argo-stub]
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 2s
+      retries: 15

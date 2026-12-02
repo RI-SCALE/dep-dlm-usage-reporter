@@ -78,6 +78,15 @@ class TestWhatIsRetried:
         client, _ = _client(script)
         assert client.get("/x").status_code == 200
 
+    def test_a_repeatable_post_after_a_dropped_connection(self) -> None:
+        script = Script(httpx.ReadError("reset"), httpx.Response(200))
+        transport = RetryTransport(
+            httpx.MockTransport(script), repeatable=True, sleep=lambda _: None
+        )
+        client = httpx.Client(base_url="https://idp.test", transport=transport)
+        assert client.post("/token", data={"grant_type": "client_credentials"}).status_code == 200
+        assert script.calls == 2
+
 
 class TestWhatIsNotRetried:
     @pytest.mark.parametrize("status", [502, 504])
