@@ -76,16 +76,16 @@ src/usage_reporter/
     window.py       # window(), day_bounds(), as_utc()
     mapping.py      # group_from_attributes(attributes, known_projects)
     aggregate.py    # aggregate(transfers, mapping, days) -> AggregateResult
-    report.py       # report_usage(source, mapping, sink, days) -> RunSummary
+    report.py       # report_usage(source, mapping, sink, days) -> RunSummary; failure budget
   adapters/
     rucio.py        # RucioRestSource, RucioAttributeMapping (httpx)
     argo.py         # ArgoSink: look up, then POST once (httpx)
     token.py        # client-credentials tokens (ARGO per project, Rucio), refreshed on 401
-    resilience.py   # retry policy and per-run failure budget (step 7)
+    resilience.py   # RetryTransport: one retry policy for every HTTP client
     stdout.py       # StdoutSink for dry-run
   settings.py       # pydantic-settings, secrets from env vars only
   main.py           # composition root and CLI entry point
-tests/unit/  tests/integration/
+tests/unit/  tests/integration/  (failure_modes marker: toxiproxy)
 docker/  docker-compose.yml  rucio.cfg  idpsecrets.json  rucio-seed.py  realm.json  argo-stubs/  local.env
 Dockerfile  .dockerignore  Makefile  pyproject.toml  uv.lock
 .github/workflows/  ci.yml  release.yml
@@ -123,8 +123,8 @@ class AccountingSink(Protocol):
 | Concern | Behaviour |
 | --- | --- |
 | Timeouts | Connect and read timeouts on every call (config) |
-| Transient errors | Retry connection errors, 429, 502–504 with exponential backoff and jitter, honouring `Retry-After` (`tenacity`) |
-| Per-run budget | After N consecutive failures to one dependency, abort with a distinct exit code. This is the circuit breaker, scoped to the run. |
+| Transient errors | `RetryTransport` (`tenacity`) wraps every HTTP client, Rucio, ARGO and both token endpoints. Not sent (connect error or timeout), 429 and 503: retried for every method. Maybe sent (read or write timeout, dropped connection), 502 and 504: retried for idempotent methods only. Exponential backoff with jitter; `Retry-After` (seconds or HTTP date) wins, capped. After the last attempt the last response or exception goes to the adapter, whose handling below applies. |
+| Per-run budget | After N records in a row are rejected, `report_usage` aborts (exit `4`); a success resets the count. This is the circuit breaker, scoped to the run. |
 | ARGO POST timeout | Never retry blindly: look the record up again, POST only if it is missing |
 | 401 mid-run | Fetch a new token once, retry once |
 | Other 4xx | Fail that record, continue, non-zero exit at the end |
@@ -154,7 +154,9 @@ REPORTER_SECRET_ENES=...   # one secret per project, from the Kubernetes Secret
 REPORTER_LOOKBACK_DAYS=0  REPORTER_DRY_RUN=true   # 0: report yesterday only
 REPORTER_DAY=2026-11-22                            # optional: one explicit day (re-run, backfill)
 REPORTER_TIMEOUT_SECONDS=10
-REPORTER_MAX_CONSECUTIVE_FAILURES=5                # step 7
+REPORTER_RETRY_ATTEMPTS=4                          # per HTTP call, the first included
+REPORTER_RETRY_MAX_WAIT_SECONDS=30                 # cap on backoff and Retry-After
+REPORTER_MAX_CONSECUTIVE_FAILURES=5                # records rejected in a row, then abort
 ```
 
 Projects missing from `REPORTER_PROJECTS` count as unmapped, so the job can
@@ -167,7 +169,7 @@ start with `RI-SCALE_ENES` alone.
 | `ruciodb`, `rucio-server` | Real Rucio API (release 41.2.1, as in dep-dlm-testbed). Before the server starts, `rucio-seed.py` bootstraps the database, accounts and attributes, maps the reporter's token (`SUB`/`ISS`) to the `reporter` account, and seeds mock `requests_history`. Rucio validates tokens via `[oidc]` in `rucio.cfg` and `idpsecrets.json`. *Steps 3 and 6.* |
 | `keycloak` | Client-credentials tokens (`realm.json`); 23.0.1 with a fixed issuer (`KC_HOSTNAME=keycloak`), as in dep-dlm-testbed. Clients for ARGO (stand-in) and for Rucio, with `aud:rucio` and `pep:rucio` from the testbed realm. |
 | `argo-stub` | WireMock with ARGO's metric listing and POST, from the devel OpenAPI spec. *Step 4.* |
-| `toxiproxy` | Latency, resets and timeouts between the reporter and both APIs. *Step 7.* |
+| `toxiproxy` | Proxies in front of Rucio, Keycloak and the ARGO stub; tests add latency, resets and timeouts through its API. *Step 7.* |
 
 Integration tests start `docker/docker-compose.yml` through testcontainers
 (`DockerCompose`), as in authz-service, with a fixed seed day; set
@@ -217,8 +219,13 @@ Test-first. Each case is written before the code that passes it.
   timeout followed by a new lookup, 401 refresh, 429 `Retry-After`, retry
   exhaustion and abort.
 - **Integration:** full run against the compose stack (seeded Rucio, Keycloak,
-  ARGO stub), asserting the exact requests the stub received; toxiproxy cases
-  for slow and dropped connections.
+  ARGO stub), asserting the exact requests the stub received.
+- **Failure modes** (`tests/integration/test_failure_modes.py`, marker
+  `failure_modes`, own `make test-failure-modes` and CI job): the CLI through
+  toxiproxy. Rucio slow beyond the timeout, then back: retried, exit `0`.
+  Rucio down: exit `4` after the retries. ARGO resets the POST's response: one
+  metric only (lookup, no blind resend). ARGO answers 503 then 201: one
+  metric. Keycloak down: exit `4`.
 - **CI:** ruff (incl. `S`), mypy (strict), import-linter, pip-audit, unit and
   integration tests, image build and scan on every pull request.
 
@@ -242,9 +249,11 @@ Technical Workshop).
    authenticates the reporter's client; the local Rucio trusts the compose
    Keycloak, and the client is mapped to the `reporter` account by
    `SUB`/`ISS`. Userpass is removed. *Done.*
-7. Resilience and toxiproxy tests; dry-run against the real DEP Rucio
-   (read-only), checking totals against a manual query, and measure how late
-   Rucio archives transfers after midnight.
+7. Resilience: `RetryTransport` (retries, backoff, `Retry-After`) and the
+   per-run failure budget, unit-tested. *Done.* Next: toxiproxy failure-mode
+   tests; dry-run against the real DEP Rucio (read-only), checking totals
+   against a manual query, and measure how late Rucio archives transfers
+   after midnight.
 8. Testbed CronJob (dep-dlm-testbed) against ARGO devel; rehearse a backfill.
 9. Production CronJob (dep-dlm-deployment): a few days in dry-run, then live,
    then backfill from the agreed start date.
