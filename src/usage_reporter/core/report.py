@@ -20,6 +20,14 @@ class RecordError(Exception):
     """
 
 
+class TooManyFailuresError(RuntimeError):
+    """The per-run failure budget is spent: N records in a row failed (Design-001).
+
+    The sink is likely unusable for every record, so the run aborts (exit 4);
+    a re-run for the day sends only what is still missing.
+    """
+
+
 @dataclass(frozen=True)
 class RunSummary:
     outcomes: Mapping[ReportOutcome, int] = field(default_factory=dict)
@@ -40,6 +48,7 @@ def report_usage(
     mapping: GroupMapping,
     sink: AccountingSink,
     days: Sequence[date],
+    max_consecutive_failures: int | None = None,
 ) -> RunSummary:
     if not days:
         raise ValueError("at least one day is needed")
@@ -51,9 +60,16 @@ def report_usage(
 
     outcomes: Counter[ReportOutcome] = Counter()
     failed: list[tuple[UsageRecord, str]] = []
+    in_a_row = 0
     for record in result.records:
         try:
             outcomes[sink.report(record)] += 1
+            in_a_row = 0
         except RecordError as exc:
             failed.append((record, str(exc)))
+            in_a_row += 1
+            if max_consecutive_failures and in_a_row >= max_consecutive_failures:
+                raise TooManyFailuresError(
+                    f"{in_a_row} records in a row failed, last: {exc}"
+                ) from exc
     return RunSummary(dict(outcomes), tuple(failed), result.unmapped, result.skipped)

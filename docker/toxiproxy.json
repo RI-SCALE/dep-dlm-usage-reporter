@@ -1,0 +1,5 @@
+[
+  {"name": "rucio",    "listen": "0.0.0.0:18080", "upstream": "rucio-server:80",  "enabled": true},
+  {"name": "keycloak", "listen": "0.0.0.0:18081", "upstream": "keycloak:8080",    "enabled": true},
+  {"name": "argo",     "listen": "0.0.0.0:18082", "upstream": "argo-stub:8080",   "enabled": true}
+]

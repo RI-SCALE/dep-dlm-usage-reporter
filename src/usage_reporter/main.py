@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
 from usage_reporter.adapters.argo import ArgoProject, ArgoSink
+from usage_reporter.adapters.resilience import RetryTransport
 from usage_reporter.adapters.rucio import (
     RucioAttributeMapping,
     RucioClient,
@@ -30,6 +31,15 @@ from usage_reporter.settings import ConfigError, Settings
 log = logging.getLogger("usage_reporter")
 
 
+def _retrying(settings: Settings, *, repeatable: bool = False) -> RetryTransport:
+    """One retry policy for every HTTP client; token endpoints are repeatable."""
+    return RetryTransport(
+        attempts=settings.retry_attempts,
+        max_wait=settings.retry_max_wait_seconds,
+        repeatable=repeatable,
+    )
+
+
 def _argo_sink(settings: Settings) -> ArgoSink:
     projects = {
         project_id: ArgoProject(
@@ -41,6 +51,7 @@ def _argo_sink(settings: Settings) -> ArgoSink:
                     settings.client_secret(project_id),
                     scope=settings.argo_scope,
                     timeout_seconds=settings.timeout_seconds,
+                    transport=_retrying(settings, repeatable=True),
                 )
             ),
         )
@@ -51,6 +62,7 @@ def _argo_sink(settings: Settings) -> ArgoSink:
         settings.argo_metric_definition_id,
         projects,
         timeout_seconds=settings.timeout_seconds,
+        transport=_retrying(settings),
     )
 
 
@@ -76,11 +88,13 @@ def main() -> int:
         scope=settings.rucio_scope,
         resource=settings.rucio_resource,
         timeout_seconds=settings.timeout_seconds,
+        transport=_retrying(settings, repeatable=True),
     )
     rucio = RucioClient(
         settings.rucio_host,
         rucio_token_auth(rucio_credentials),
         timeout_seconds=settings.timeout_seconds,
+        transport=_retrying(settings),
     )
     try:
         summary = report_usage(
@@ -88,6 +102,7 @@ def main() -> int:
             RucioAttributeMapping(rucio, settings.projects.keys()),
             sink,
             days,
+            max_consecutive_failures=settings.max_consecutive_failures,
         )
     except Exception as exc:
         log.error("aborted: %s: %s", type(exc).__name__, exc)

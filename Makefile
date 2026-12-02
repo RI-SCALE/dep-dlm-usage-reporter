@@ -51,11 +51,15 @@ test-unit: ## Unit tests only (no Docker); coverage data in .coverage.unit
 
 .PHONY: test-integration
 test-integration: ## Integration tests (coverage data in .coverage.integration); set REPORTER_TEST_{RUCIO,KEYCLOAK,ARGO}_URL to reuse a running stack
-	COVERAGE_FILE=.coverage.integration $(UV) run pytest tests/integration -m integration --cov --cov-report= --cov-fail-under=0
+	COVERAGE_FILE=.coverage.integration $(UV) run pytest tests/integration -m "integration and not failure_modes" --cov --cov-report= --cov-fail-under=0
 
 .PHONY: test
 test: ## Unit and integration tests (integration starts Docker via testcontainers)
 	$(UV) run pytest tests/unit tests/integration
+
+.PHONY: test-failure-modes
+test-failure-modes: ## Failure-mode tests through toxiproxy (slow, unreachable dependencies)
+	COVERAGE_FILE=.coverage.failure_modes $(UV) run pytest tests/integration -m failure_modes --cov --cov-report= --cov-fail-under=0
 
 .PHONY: coverage-report
 coverage-report: ## Combine .coverage.* (unit, integration) into a Markdown table; fails below fail_under (pyproject.toml)
