@@ -65,10 +65,11 @@ markers = [
 [tool.coverage.run]
 source = ["usage_reporter"]
 branch = true
+relative_files = true                 # data files from different jobs combine cleanly
+omit = ["*/usage_reporter/main.py"]   # composition root; exit codes are checked by tests/integration
 
 [tool.coverage.report]
-fail_under = 85            # set just below the current value, then raise it over time
-relative_files = true      # data files from different jobs combine cleanly
+fail_under = 95            # set just below the combined value, then raise it over time
 show_missing = true
 skip_covered = true
 exclude_also = ["if __name__ == .__main__.:"]
