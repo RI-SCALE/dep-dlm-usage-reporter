@@ -46,24 +46,27 @@ audit: ## Known vulnerabilities in the locked runtime dependencies (pip-audit)
 	@rm -f .audit-requirements.txt
 
 .PHONY: test-unit
-test-unit: ## Unit tests only (no Docker), with coverage data
-	$(UV) run pytest tests/unit --cov --cov-report=
-
-.PHONY: coverage-report
-coverage-report: ## Coverage table in Markdown; fails below fail_under (pyproject.toml)
-	$(UV) run coverage report --format=markdown
+test-unit: ## Unit tests only (no Docker); coverage data in .coverage.unit
+	COVERAGE_FILE=.coverage.unit $(UV) run pytest tests/unit --cov --cov-report= --cov-fail-under=0
 
 .PHONY: test-integration
-test-integration: ## Integration tests; set REPORTER_TEST_{RUCIO,KEYCLOAK,ARGO}_URL to reuse a running stack
-	$(UV) run pytest tests/integration -m integration
+test-integration: ## Integration tests (coverage data in .coverage.integration); set REPORTER_TEST_{RUCIO,KEYCLOAK,ARGO}_URL to reuse a running stack
+	COVERAGE_FILE=.coverage.integration $(UV) run pytest tests/integration -m integration --cov --cov-report= --cov-fail-under=0
 
 .PHONY: test
 test: ## Unit and integration tests (integration starts Docker via testcontainers)
 	$(UV) run pytest tests/unit tests/integration
 
+.PHONY: coverage-report
+coverage-report: ## Combine .coverage.* (unit, integration) into a Markdown table; fails below fail_under (pyproject.toml)
+	$(UV) run coverage combine --keep --quiet
+	$(UV) run coverage report --format=markdown
+
 .PHONY: coverage
-coverage: ## Tests with coverage report
-	$(UV) run pytest tests/unit tests/integration --cov --cov-report=term-missing --cov-report=xml
+coverage: test-unit test-integration ## Both suites, combined coverage with missing lines and coverage.xml
+	$(UV) run coverage combine --keep --quiet
+	$(UV) run coverage report
+	$(UV) run coverage xml --quiet
 
 .PHONY: run
 run: ## One run against `make up` (docker/local.env); REPORTER_DRY_RUN=false make run posts to the stub

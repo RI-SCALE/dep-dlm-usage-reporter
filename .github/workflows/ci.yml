@@ -21,8 +21,11 @@ jobs:
       - run: make check
       - run: make audit
       - run: make test-unit
-      - name: Coverage (summary and gate)
-        run: make -s coverage-report >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-unit
+          path: .coverage.unit
+          include-hidden-files: true
 
   integration:
     runs-on: ubuntu-latest
@@ -33,6 +36,27 @@ jobs:
           enable-cache: true
       - run: make sync
       - run: make test-integration
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-integration
+          path: .coverage.integration
+          include-hidden-files: true
+
+  coverage:
+    needs: [check, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: make sync
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combined coverage (summary and gate)
+        run: make -s coverage-report >> "$GITHUB_STEP_SUMMARY"
     
   image:
     runs-on: ubuntu-latest
