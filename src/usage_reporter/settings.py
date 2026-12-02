@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     day: date | None = None  # explicit day, for re-runs and backfills
     dry_run: bool = True
     timeout_seconds: float = Field(default=10.0, gt=0)
+    retry_attempts: int = Field(default=4, ge=1)  # per HTTP call, the first included
+    retry_max_wait_seconds: float = Field(default=30.0, gt=0)  # cap on backoff and Retry-After
+    max_consecutive_failures: int = Field(default=5, ge=1)  # records in a row, then abort (exit 4)
 
     def client_secret(self, project_id: str) -> str:
         name = self.projects[project_id].client_secret_env

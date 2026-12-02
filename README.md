@@ -39,7 +39,7 @@ sequenceDiagram
         end
     end
 
-    opt Rucio or ARGO unusable (5xx, 401/403, token endpoint fails)
+    opt Rucio or ARGO unusable (5xx, 401/403, token endpoint fails, N records in a row rejected)
         Note over C: abort (exit 4), re-run that day with REPORTER_DAY
     end
 ```
@@ -53,6 +53,12 @@ Rucio is read with an OIDC client-credentials token in `X-Rucio-Auth-Token`.
 Rucio validates it (issuer, audience, scope) and maps its `SUB=…, ISS=…` to
 the reporter's account; the policy grants that token read-only access to
 transfer history. A rejected token is fetched again once.
+
+Every HTTP call (Rucio, ARGO, token endpoints) retries transient failures with
+exponential backoff and jitter, honouring `Retry-After`: connection failures,
+429 and 503 for every request; read timeouts, 502 and 504 for reads only, so
+an ARGO POST that may have landed is looked up again instead of resent. After
+the last attempt the call fails as above.
 
 ## Configuration
 
@@ -75,6 +81,9 @@ Environment variables, validated at startup (exit 1 if incomplete).
 | `REPORTER_DAY` | none | Report exactly this day (`YYYY-MM-DD`), for re-runs and backfills |
 | `REPORTER_DRY_RUN` | `true` | Print the metrics as JSON lines instead of sending them |
 | `REPORTER_TIMEOUT_SECONDS` | `10` | HTTP timeout (s) |
+| `REPORTER_RETRY_ATTEMPTS` | `4` | Attempts per HTTP call, the first included |
+| `REPORTER_RETRY_MAX_WAIT_SECONDS` | `30` | Longest wait between attempts (backoff and `Retry-After`) |
+| `REPORTER_MAX_CONSECUTIVE_FAILURES` | `5` | Records rejected in a row before the run aborts (exit 4) |
 
 Each project's ARGO client secret is read from the variable its
 `client_secret_env` names, for example:
