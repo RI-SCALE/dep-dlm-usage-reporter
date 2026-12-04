@@ -132,7 +132,7 @@ class TestReport:
             {
                 "metric-definition-id": DEFINITION,
                 "start": "2026-11-22",
-                "end": "2026-11-22",
+                "end": "2026-11-23",
                 "page": "1",
                 "size": "100",
             }

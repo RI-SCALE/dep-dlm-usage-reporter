@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -112,8 +112,9 @@ class ArgoSink(AccountingSink):
     def _list(self, project: ArgoProject, day: date) -> Iterator[Mapping[str, Any]]:
         params: dict[str, str | int] = {
             "metric-definition-id": self._definition,
+            # ARGO rejects start == end; the extra day is filtered out by _matches
             "start": day.isoformat(),
-            "end": day.isoformat(),
+            "end": (day + timedelta(days=1)).isoformat(),
             "size": PAGE_SIZE,
         }
         page = 1
