@@ -1,0 +1,55 @@
+name: report-usage
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print only, send nothing to ARGO
+        type: boolean
+        default: true
+      day:
+        description: Day to report (YYYY-MM-DD); empty = yesterday
+        type: string
+        default: ""
+  # schedule:
+  #   - cron: "0 1 * * *"   # 01:00 UTC; enable after the manual runs
+
+concurrency:            # never two runs at once: POST is not idempotent
+  group: report-usage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    environment: argo-devel
+    timeout-minutes: 30
+    container: ghcr.io/ri-scale/dep-dlm-usage-reporter:${{ vars.REPORTER_IMAGE_TAG }}
+    env:
+      REPORTER_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+      REPORTER_RUCIO_HOST: https://ri-scale-server.rucioit.cern.ch
+      REPORTER_RUCIO_TOKEN_URL: https://aai-dev.egi.eu/auth/realms/egi/protocol/openid-connect/token
+      REPORTER_RUCIO_CLIENT_ID: ${{ vars.REPORTER_CLIENT_ID }}
+      REPORTER_RUCIO_CLIENT_SECRET: ${{ secrets.REPORTER_CLIENT_SECRET }}
+      REPORTER_RUCIO_RESOURCE: https://ri-scale-server.rucioit.cern.ch
+      REPORTER_RUCIO_SCOPE: openid profile eduperson_entitlement
+      REPORTER_ARGO_ENDPOINT: https://api.devel.acc.argo.grnet.gr
+      REPORTER_ARGO_TOKEN_URL: https://aai-dev.egi.eu/auth/realms/egi/protocol/openid-connect/token
+      REPORTER_ARGO_METRIC_DEFINITION_ID: 6afc3e7801adaea4c9c12777
+      REPORTER_PROJECTS: >-
+        {"RI-SCALE_ENES": {"installation_id": "6afaff4e947efcc6dea636e2",
+        "client_id": "${{ vars.REPORTER_CLIENT_ID }}", "client_secret_env": "REPORTER_ENES_CLIENT_SECRET"}}
+      REPORTER_ENES_CLIENT_SECRET: ${{ secrets.REPORTER_CLIENT_SECRET }}
+      DAY: ${{ inputs.day }}
+    steps:
+      - name: Report usage
+        run: |
+          [ -n "$DAY" ] && export REPORTER_DAY="$DAY"
+          rc=0; usage-reporter || rc=$?
+          case $rc in
+            0) ;;
+            2) echo "::warning::unmapped accounts (exit 2), see the log" ;;
+            *) exit $rc ;;
+          esac
