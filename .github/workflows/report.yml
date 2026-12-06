@@ -1,0 +1,88 @@
+name: report-usage
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          dry-run: read Rucio and log the usage, send nothing;
+          report: read Rucio and POST to ARGO;
+          check: read back what ARGO has stored
+        type: choice
+        options: [dry-run, report, check]
+        default: dry-run
+      day:
+        description: Day (YYYY-MM-DD); empty = yesterday
+        type: string
+        default: ""
+  # schedule:
+  #   - cron: "0 1 * * *"   # 01:00 UTC; runs as mode=report once enabled
+
+concurrency:            # never two runs at once: POST is not idempotent
+  group: report-usage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TOKEN_URL: https://aai-dev.egi.eu/auth/realms/egi/protocol/openid-connect/token
+  ARGO_ENDPOINT: https://api.devel.acc.argo.grnet.gr
+  ARGO_METRIC_DEFINITION_ID: 6afc3e7801adaea4c9c12777
+  ENES_INSTALLATION_ID: 6afaff4e947efcc6dea636e2
+  DAY: ${{ inputs.day }}
+
+jobs:
+  report:
+    if: github.event_name == 'schedule' || inputs.mode != 'check'
+    runs-on: ubuntu-24.04
+    environment: argo-devel
+    timeout-minutes: 30
+    container: ghcr.io/ri-scale/dep-dlm-usage-reporter:${{ vars.REPORTER_IMAGE_TAG }}
+    env:
+      REPORTER_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || (inputs.mode == 'dry-run' && 'true' || 'false') }}
+      REPORTER_RUCIO_HOST: https://ri-scale-server.rucioit.cern.ch
+      REPORTER_RUCIO_CLIENT_ID: ${{ vars.REPORTER_CLIENT_ID }}
+      REPORTER_RUCIO_CLIENT_SECRET: ${{ secrets.REPORTER_CLIENT_SECRET }}
+      REPORTER_RUCIO_RESOURCE: https://ri-scale-server.rucioit.cern.ch
+      REPORTER_RUCIO_SCOPE: openid profile eduperson_entitlement
+      REPORTER_CLIENT_ID: ${{ vars.REPORTER_CLIENT_ID }}
+      REPORTER_ENES_CLIENT_SECRET: ${{ secrets.REPORTER_CLIENT_SECRET }}
+    steps:
+      - name: Report usage (dry-run=${{ env.REPORTER_DRY_RUN }})
+        run: |
+          export REPORTER_RUCIO_TOKEN_URL="$TOKEN_URL" REPORTER_ARGO_TOKEN_URL="$TOKEN_URL"
+          export REPORTER_ARGO_ENDPOINT="$ARGO_ENDPOINT"
+          export REPORTER_ARGO_METRIC_DEFINITION_ID="$ARGO_METRIC_DEFINITION_ID"
+          export REPORTER_PROJECTS="{\"RI-SCALE_ENES\": {\"installation_id\": \"$ENES_INSTALLATION_ID\", \"client_id\": \"$REPORTER_CLIENT_ID\", \"client_secret_env\": \"REPORTER_ENES_CLIENT_SECRET\"}}"
+          [ -n "$DAY" ] && export REPORTER_DAY="$DAY"
+          rc=0; usage-reporter || rc=$?
+          case $rc in
+            0) ;;
+            2) echo "::warning::unmapped accounts (exit 2), see the log" ;;
+            *) exit $rc ;;
+          esac
+
+  check:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'check'
+    runs-on: ubuntu-24.04
+    environment: argo-devel
+    timeout-minutes: 5
+    env:
+      CLIENT_ID: ${{ vars.REPORTER_CLIENT_ID }}
+      CLIENT_SECRET: ${{ secrets.REPORTER_CLIENT_SECRET }}
+    steps:
+      - name: Read back the day's metrics from ARGO
+        run: |
+          set -euo pipefail
+          day="${DAY:-$(date -u -d yesterday +%F)}"
+          next=$(date -u -d "$day +1 day" +%F)   # ARGO rejects start == end
+          token=$(curl -sf -X POST "$TOKEN_URL" -d grant_type=client_credentials \
+            -d "client_id=$CLIENT_ID" -d "client_secret=$CLIENT_SECRET" | jq -r .access_token)
+          echo "::add-mask::$token"
+          curl -sf -H "Authorization: Bearer $token" \
+            "$ARGO_ENDPOINT/accounting-system/installations/$ENES_INSTALLATION_ID/metrics?metric-definition-id=$ARGO_METRIC_DEFINITION_ID&start=$day&end=$next&size=100&page=1" \
+            | jq --arg day "$day" '{day: $day, metrics: [.content[]
+                | select((.time_period_start // "") | startswith($day))
+                | {id: (.id // .metric_id), group_id, value, time_period_start}]}' \
+            | tee -a "$GITHUB_STEP_SUMMARY"
