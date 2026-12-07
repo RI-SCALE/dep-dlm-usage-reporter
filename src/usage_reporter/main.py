@@ -103,6 +103,7 @@ def main() -> int:
             sink,
             days,
             max_consecutive_failures=settings.max_consecutive_failures,
+            expected_groups={(p, g) for p, proj in settings.projects.items() for g in proj.groups},
         )
     except Exception as exc:
         log.error("aborted: %s: %s", type(exc).__name__, exc)

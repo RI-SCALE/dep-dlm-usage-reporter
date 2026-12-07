@@ -133,3 +133,24 @@ def test_projects_and_use_cases_stay_separate() -> None:
         ("RI-SCALE_EISCAT", "suc3", 25),
         ("RI-SCALE_Euro-BioImaging", "suc8", 30),
     }
+
+
+def test_expected_group_without_transfers_reports_zero() -> None:
+    day = date(2026, 12, 6)
+    result = aggregate([], {}, [day], expected={("RI-SCALE_ENES", "suc1")})
+    assert result.records == (
+        UsageRecord(day=day, project_id="RI-SCALE_ENES", group_id="suc1", bytes=0),
+    )
+
+
+def test_expected_group_keeps_real_total() -> None:
+    day = date(2026, 12, 6)
+    t = Transfer(
+        request_id="r1",
+        account="oussema",
+        bytes=42,
+        transferred_at=datetime(2026, 12, 6, 10, tzinfo=UTC),
+    )
+    group = Group(project_id="RI-SCALE_ENES", group_id="suc1")
+    result = aggregate([t], {"oussema": group}, [day], expected={("RI-SCALE_ENES", "suc1")})
+    assert [r.bytes for r in result.records] == [42]

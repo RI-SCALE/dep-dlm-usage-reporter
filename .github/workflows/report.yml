@@ -15,8 +15,8 @@ on:
         description: Day (YYYY-MM-DD); empty = yesterday
         type: string
         default: ""
-  # schedule:
-  #   - cron: "0 1 * * *"   # 01:00 UTC; runs as mode=report once enabled
+  schedule:
+    - cron: "0 1 * * *"   # 01:00 UTC daily: reports yesterday (mode=report)
 
 concurrency:            # never two runs at once: POST is not idempotent
   group: report-usage
@@ -54,7 +54,7 @@ jobs:
           export REPORTER_RUCIO_TOKEN_URL="$TOKEN_URL" REPORTER_ARGO_TOKEN_URL="$TOKEN_URL"
           export REPORTER_ARGO_ENDPOINT="$ARGO_ENDPOINT"
           export REPORTER_ARGO_METRIC_DEFINITION_ID="$ARGO_METRIC_DEFINITION_ID"
-          export REPORTER_PROJECTS="{\"RI-SCALE_ENES\": {\"installation_id\": \"$ENES_INSTALLATION_ID\", \"client_id\": \"$REPORTER_CLIENT_ID\", \"client_secret_env\": \"REPORTER_ENES_CLIENT_SECRET\"}}"
+          export REPORTER_PROJECTS="{\"RI-SCALE_ENES\": {\"installation_id\": \"$ENES_INSTALLATION_ID\", \"client_id\": \"$REPORTER_CLIENT_ID\", \"client_secret_env\": \"REPORTER_ENES_CLIENT_SECRET\", \"groups\": [\"suc1\"]}}"
           [ -n "$DAY" ] && export REPORTER_DAY="$DAY"
           rc=0; usage-reporter || rc=$?
           case $rc in

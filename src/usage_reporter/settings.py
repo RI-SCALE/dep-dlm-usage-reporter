@@ -22,6 +22,7 @@ class ProjectSettings(BaseModel):
     installation_id: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
     client_secret_env: str = Field(min_length=1)
+    groups: list[str] = []  # group_ids reported daily, 0 when idle
 
 
 class Settings(BaseSettings):

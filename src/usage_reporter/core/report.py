@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -49,6 +49,7 @@ def report_usage(
     sink: AccountingSink,
     days: Sequence[date],
     max_consecutive_failures: int | None = None,
+    expected_groups: Collection[tuple[str, str]] = (),
 ) -> RunSummary:
     if not days:
         raise ValueError("at least one day is needed")
@@ -56,7 +57,7 @@ def report_usage(
     transfers = list(source.finished_transfers(start, end))
     accounts = sorted({t.account for t in transfers})
     groups = {a: mapping.resolve(a) if a else None for a in accounts}
-    result = aggregate(transfers, groups, days)
+    result = aggregate(transfers, groups, days, expected_groups)
 
     outcomes: Counter[ReportOutcome] = Counter()
     failed: list[tuple[UsageRecord, str]] = []

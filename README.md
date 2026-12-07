@@ -7,9 +7,11 @@ Developed within RI-SCALE WP2 (DEP data lifecycle management).
 
 ## How it works
 
-Every night at 01:00 UTC the job reports yesterday's usage once, per project
-and use case (`group_id`). Days already in ARGO are never patched, so credit
-balances don't change after the fact.
+Every night shortly after midnight UTC (chart default 00:15) the job reports
+yesterday's usage once, per project and use case (`group_id`). Groups listed
+in a project's `groups` get a record every day, 0 if nothing was transferred.
+Days already in ARGO are never patched, so credit balances don't change after
+the fact.
 
 ```mermaid
 sequenceDiagram
@@ -21,6 +23,7 @@ sequenceDiagram
     C->>R: finished transfers (DONE) for yesterday
     C->>R: account attributes (once per account)
     Note over C: sum bytes per project and group_id
+    Note over C: configured groups without transfers: 0
     alt account without project_id/group_id
         Note over C: excluded and logged (exit 2)
     end
@@ -76,7 +79,7 @@ Environment variables, validated at startup (exit 1 if incomplete).
 | `REPORTER_ARGO_METRIC_DEFINITION_ID` | required | Metric definition the values are reported under |
 | `REPORTER_ARGO_TOKEN_URL` | required | IdP token endpoint for ARGO tokens |
 | `REPORTER_ARGO_SCOPE` | none | Scopes for ARGO tokens |
-| `REPORTER_PROJECTS` | required | JSON, per project: `installation_id`, `client_id`, `client_secret_env` |
+| `REPORTER_PROJECTS` | required | JSON, per project: `installation_id`, `client_id`, `client_secret_env`; optional `groups` (group_ids reported daily, 0 when idle) |
 | `REPORTER_LOOKBACK_DAYS` | `0` | Earlier days to report besides yesterday |
 | `REPORTER_DAY` | none | Report exactly this day (`YYYY-MM-DD`), for re-runs and backfills |
 | `REPORTER_DRY_RUN` | `true` | Print the metrics as JSON lines instead of sending them |
@@ -89,7 +92,7 @@ Each project's ARGO client secret is read from the variable its
 `client_secret_env` names, for example:
 
 ```bash
-REPORTER_PROJECTS='{"RI-SCALE_ENES": {"installation_id": "…", "client_id": "…", "client_secret_env": "REPORTER_ENES_CLIENT_SECRET"}}'
+REPORTER_PROJECTS='{"RI-SCALE_ENES": {"installation_id": "…", "client_id": "…", "client_secret_env": "REPORTER_ENES_CLIENT_SECRET", "groups": ["suc1"]}}'
 REPORTER_ENES_CLIENT_SECRET=…
 ```
 

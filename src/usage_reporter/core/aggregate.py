@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
 
 from usage_reporter.core.model import AggregateResult, Group, Transfer, UsageRecord
@@ -14,12 +14,14 @@ def aggregate(
     transfers: Iterable[Transfer],
     mapping: Mapping[str, Group | None],
     days: Sequence[date],
+    expected: Collection[tuple[str, str]] = (),
 ) -> AggregateResult:
     """Sum bytes per (day, project, group) for transfers inside `days`.
 
     Duplicate request IDs count once. Rows without bytes or timestamp, or with
     negative bytes, are skipped. Accounts without a group are reported as
-    unmapped, never guessed into one.
+    unmapped, never guessed into one. Every `expected` (project, group) gets a
+    record per day, 0 if nothing was transferred.
     """
     wanted = set(days)
     seen: set[str] = set()
@@ -45,6 +47,10 @@ def aggregate(
             unmapped[transfer.account] += transfer.bytes
             continue
         totals[(day, group.project_id, group.group_id)] += transfer.bytes
+
+    for day in days:
+        for project_id, group_id in expected:
+            totals.setdefault((day, project_id, group_id), 0)
 
     records = tuple(
         UsageRecord(day=day, project_id=project_id, group_id=group_id, bytes=total)
