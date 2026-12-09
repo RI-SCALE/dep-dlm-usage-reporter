@@ -16,7 +16,11 @@ on:
         type: string
         default: ""
   schedule:
-    - cron: "17 1 * * *"   # 01:17 UTC daily: reports yesterday (mode=report)
+    # 01:17 UTC daily: reports yesterday (mode=report). Best effort only: GitHub's
+    # scheduler delays or drops runs platform-wide (since Nov 2026, e.g.
+    # https://github.com/orgs/community/discussions/215085), so the reliable
+    # trigger is an external workflow_dispatch with -f mode=report -f day=<date>.
+    - cron: "17 1 * * *"
 
 concurrency:            # never two runs at once: POST is not idempotent
   group: report-usage
